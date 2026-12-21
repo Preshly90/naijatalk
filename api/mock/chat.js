@@ -18,6 +18,8 @@ function restoreSession(input, sessionId, from) {
   s.draft = input.draft && typeof input.draft === "object" ? { ...input.draft } : {};
   s.turns = Array.isArray(input.turns) ? input.turns.slice(-60) : [];
   s.interrupted = Number(input.interrupted) || 0;
+  if (typeof input.callerName === "string" && input.callerName.trim()) s.callerName = input.callerName.trim().slice(0, 80);
+  s.greeted = input.greeted === true || s.turns.some((t) => t.role === "agent" && /welcome to/i.test(String(t.text || "")));
   if (input.createdAt) s.createdAt = String(input.createdAt);
   return s;
 }
@@ -33,10 +35,14 @@ export default async function handler(req, res) {
   engine.orders = list(body.orders);
   engine.bookings = list(body.bookings);
   engine.tickets = list(body.tickets);
+  if (!session.callerName) {
+    const named = [...engine.bookings].reverse().find((b) => b?.name) || [...engine.orders].reverse().find((o) => o?.name);
+    if (named) session.callerName = String(named.name).slice(0, 80);
+  }
 
   const text = String(body.text || "").slice(0, 1000);
   if (!text) {
-    return res.json({ sessionId, reply: engine.greeting(session.lang), session, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets });
+    return res.json({ sessionId, reply: session.greeted ? engine.handle(session, "hello") : engine.greet(session), session, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets });
   }
   let reply = engine.handle(session, text);
   if (reply.startsWith("I don hear you") || reply.startsWith("I understand")) {

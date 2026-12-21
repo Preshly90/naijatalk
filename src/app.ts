@@ -49,7 +49,7 @@ export function createApp() {
     let s = sessions.get(sessionId);
     if (!s) { s = newSession(sessionId, undefined, String(req.body?.from || "+2348000000000")); sessions.set(sessionId, s); }
     const text = String(req.body?.text || "");
-    if (!text) return res.json({ sessionId, reply: engine.greeting(s.lang), session: s });
+    if (!text) return res.json({ sessionId, reply: s.greeted ? engine.handle(s, "hello") : engine.greet(s), session: s });
     let reply = engine.handle(s, text);
     if (reply.startsWith("I don hear you") || reply.startsWith("I understand")) {
       const llm = await llmFallback(text, s.lang);
@@ -85,6 +85,7 @@ export function attachRelay(server: Server, engine: DialogueEngine, sessions: Ma
       if (msg.type === "setup") {
         const id = msg.callSid || randomUUID();
         session = sessions.get(id) || newSession(id, msg.callSid, msg.from);
+        session.greeted = true; // welcome already spoken in the TwiML greeting
         sessions.set(id, session);
         session.turns.push({ role: "system", text: `Call connected from ${msg.from || "unknown"}`, at: new Date().toISOString() });
         return;

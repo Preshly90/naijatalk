@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DialogueEngine, newSession, detectLang, parseQuantity, money } from "../src/dialogue.js";
+import { DialogueEngine, newSession, detectLang, parseQuantity, money, normaliseWhen } from "../src/dialogue.js";
 
 test("detects Pidgin and quantities", () => {
   assert.equal(detectLang("Abeg wetin dey?"), "pidgin");
@@ -62,4 +62,53 @@ test("Port Harcourt Pidgin style: greeting, detection and confirmations", () => 
   assert.match(done, /Na so, order ORD-1001 don confirm/);
   assert.match(done, /well-well/);
   assert.match(e.handle(s, "Where una dey?"), /Aba Road for Port Harcourt/);
+});
+
+test("greeting is served once, then short hello", () => {
+  const e = new DialogueEngine(); const s = newSession("s7");
+  assert.match(e.greet(s), /welcome to/);
+  const again = e.handle(s, "How far");
+  assert.doesNotMatch(again, /welcome to/);
+  assert.match(again, /How far/);
+  const fresh = newSession("s7b");
+  assert.match(e.handle(fresh, "How far"), /welcome to/);
+  assert.doesNotMatch(e.handle(fresh, "Hello"), /welcome to/);
+});
+
+test("caller name remembered across order, booking and support", () => {
+  const e = new DialogueEngine(); const s = newSession("s8");
+  e.greet(s);
+  e.handle(s, "Abeg I wan two jollof");
+  e.handle(s, "Na Precious");
+  assert.match(e.handle(s, "Yes"), /ORD-1001/);
+  assert.equal(s.callerName, "Precious");
+  // Booking must not ask the name again.
+  assert.match(e.handle(s, "I wan book table for two"), /day and time/i);
+  const confirm = e.handle(s, "Tomorrow 7pm");
+  assert.doesNotMatch(confirm, /Wetin be your name/);
+  assert.match(confirm, /Precious, make I book/);
+  assert.match(e.handle(s, "Yes"), /BKG-1001/);
+  assert.equal(e.bookings[0].name, "Precious");
+  // Second order goes straight to confirmation.
+  assert.match(e.handle(s, "Abeg I wan one suya"), /Precious.*confirm/i);
+  assert.match(e.handle(s, "Yes"), /ORD-1002/);
+  // Support ticket carries the name.
+  e.handle(s, "My order late, wahala dey");
+  assert.match(e.handle(s, "E never reach"), /Precious/);
+  assert.equal(e.tickets[0].name, "Precious");
+});
+
+test("relative booking dates normalise to calendar dates", () => {
+  const monday = new Date("2026-12-21T09:00:00Z"); // Monday in Lagos
+  assert.equal(normaliseWhen("Tomorrow 7pm", monday), "Tuesday 22 December 2026, 7:00 pm");
+  assert.equal(normaliseWhen("today 8:30am", monday), "Monday 21 December 2026, 8:30 am");
+  assert.equal(normaliseWhen("Saturday 19:00", monday), "Saturday 26 December 2026, 7:00 pm");
+  assert.equal(normaliseWhen("next week sometime", monday), "next week sometime");
+  const e = new DialogueEngine(); const s = newSession("s9");
+  e.handle(s, "I wan book table for two");
+  const reply = e.handle(s, "Tomorrow 7pm");
+  assert.match(reply, /\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December) \d{4}, 7:00 pm/);
+  e.handle(s, "Precious");
+  assert.match(e.handle(s, "Yes"), /BKG-1001 don confirm for \w+ \d{1,2} \w+ \d{4}, 7:00 pm/);
+  assert.equal(e.bookings[0].whenRaw, "Tomorrow 7pm");
 });
