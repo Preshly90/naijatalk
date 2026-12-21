@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { DialogueEngine, newSession } from "../../dist/src/dialogue.js";
 import { llmFallback } from "../../dist/src/llm.js";
+import { profileStore, bearer } from "../../dist/src/profiles.js";
 
 const STAGES = new Set(["idle", "order_quantity", "order_name", "order_confirm", "booking_when", "booking_name", "booking_confirm", "support_issue", "support_resolution", "support_callback", "support_confirm", "ticket_event", "ticket_quantity", "ticket_name", "ticket_confirm"]);
 
@@ -54,5 +55,6 @@ export default async function handler(req, res) {
     const llm = await llmFallback(text, session.lang);
     if (llm) { reply = llm; session.turns[session.turns.length - 1] = { role: "agent", text: llm, at: new Date().toISOString() }; }
   }
+  try { const token = bearer(req); if (token) { profileStore.record(token, "orders", engine.orders); profileStore.record(token, "bookings", engine.bookings); profileStore.record(token, "tickets", engine.tickets); profileStore.record(token, "eventTickets", engine.eventTickets); } } catch { /* guest */ }
   return res.json({ sessionId, reply, session, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets, eventTickets: engine.eventTickets });
 }
