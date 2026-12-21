@@ -40,6 +40,13 @@ Twilio STT/TTS ◀── text tokens ── WebSocket server ──▶ Dialogue 
 - **Dashboard:** live transcripts, orders, bookings and tickets, plus a mock
   chat that runs the exact same engine judges can test without calling.
 
+## Deploy
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Preshly90/naijatalk)
+
+Free Render web service from `render.yaml`. After deploy, open the service URL
+for the dashboard and mock chat, and set `PUBLIC_BASE_URL` to that URL.
+
 ## Run it (mock mode, no Twilio account needed)
 
 ```bash
