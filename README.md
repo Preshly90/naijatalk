@@ -1,0 +1,117 @@
+# NaijaTalk — Pidgin Voice Agent for Nigerian Businesses
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+**Twilio Voice AI Hackathon, Track 1: The Voice AI Agent.**
+
+Millions of Nigerians run their lives in Pidgin, but business phone lines still
+force English menus and long holds. NaijaTalk answers the phone, understands
+Pidgin and English, and does real work: it takes food orders with totals in
+naira, books services, answers price, hours and location questions, and logs
+support problems with a ticket number, all in a natural conversation with
+barge-in interruption.
+
+## How it works
+
+```
+Caller ──phone──▶ Twilio number ──TwiML /twiml──▶ <Connect><ConversationRelay>
+                                                        │ wss://…/relay
+Twilio STT/TTS ◀── text tokens ── WebSocket server ──▶ Dialogue engine (Pidgin/English)
+                                                        ├─ orders / bookings / tickets
+                                                        ├─ optional LLM for unknown questions
+                                                        └─ dashboard + transcripts at /
+```
+
+- **Twilio ConversationRelay** handles speech-to-text, text-to-speech,
+  turn-taking and interruption. The server exchanges JSON messages:
+  `setup`, `prompt`, `interrupt`, `dtmf` in; streamed `text` tokens and `end` out.
+- **Interruption:** `interruptible="any"` plus a generation counter stops any
+  in-flight reply the moment the caller barges in, and the interrupt is logged
+  in the transcript.
+- **Deterministic core:** orders, bookings, prices and totals never depend on
+  an LLM, so the agent cannot invent a price or a confirmation. An optional
+  OpenAI-compatible LLM only answers unknown questions.
+- **Language:** Port Harcourt Pidgin markers (how far, abeg, wetin, no wahala,
+  make we, well-well…) switch replies to natural PH Pidgin, the way people
+  talk on the phone in Port Harcourt, warm and clear rather than stage slang;
+  otherwise simple English. Hints bias transcription toward local words like
+  jollof, egusi, suya and zobo.
+- **DTMF fallback:** press 1 to order, 2 to book, 3 for support, 0 for menu.
+- **Dashboard:** live transcripts, orders, bookings and tickets, plus a mock
+  chat that runs the exact same engine judges can test without calling.
+
+## Run it (mock mode, no Twilio account needed)
+
+```bash
+npm install
+npm test
+npm run build && npm start   # http://localhost:8080
+```
+
+Open the dashboard and try: “Abeg I wan two jollof” → “Na Precious” → “Yes”.
+You get a confirmed order `ORD-1001` totalling ₦7,000.
+
+## Connect a real Twilio number
+
+1. Register on Devpost for the hackathon and request the $25 Twilio promo code
+   (ConversationRelay is not available on trial accounts; codes are first come,
+   first served, request by 22 Jan 2027). Upgrade the account with the promo.
+2. Deploy this server somewhere with public HTTPS/WSS (Render or Fly.io;
+   Vercel serverless cannot hold the WebSocket, see `docs/DEPLOY.md`).
+3. Buy a voice-capable Twilio number. Set its Voice webhook to
+   `https://your-app.example.com/twiml` (HTTP POST).
+4. Set env vars from `.env.example`: `PUBLIC_BASE_URL`, Twilio SID/token/number,
+   and the voice settings below. Set `VALIDATE_TWILIO_SIGNATURE=true` in production.
+5. Call the number and talk. Watch transcripts and orders on the dashboard.
+
+## Port Harcourt Pidgin voice
+
+The accent comes from the ElevenLabs voice; the PH flavour comes from the
+dialogue wording plus phonetic respellings sent to TTS. No catalogue voice is
+guaranteed to be specifically Port Harcourt, so pick the closest Nigerian
+accent and let the wording carry the rest.
+
+1. Open Twilio's ConversationRelay voice search:
+   https://www.twilio.com/docs/voice/conversationrelay/voice-configuration
+2. In the ElevenLabs voice search tool, filter by language **English** and
+   accent **Nigerian**. Preview a few voices; favour a warm, clear,
+   conversational one over a dramatic narrator.
+3. Copy the 20-character voice ID and set it in your env:
+   `ELEVENLABS_VOICE_ID=<voice-id>`. The server builds the ConversationRelay
+   voice string for you (`ttsProvider="ElevenLabs"`, `voice="<id>-v4"`).
+4. Optional tuning: `ELEVENLABS_MODEL` (`v4` default and Twilio recommended,
+   also `v4_turbo`, `v3`, `v3_conversational`), and
+   `ELEVENLABS_STABILITY` + `ELEVENLABS_SIMILARITY` (both or neither,
+   0.0-1.0; lower stability sounds more expressive).
+5. Make a test call and listen for local words. Replies are respelled for TTS
+   only (jollof → jol-lof, egusi → eh-goo-see, suya → soo-yah, zobo → zoh-boh,
+   ₦7,000 → seven thousand naira, ORD-1001 read out letter by letter), while
+   transcripts keep normal spelling. If your chosen voice already pronounces
+   these well, set `TTS_PHONETIC_SPELLINGS=false` and compare.
+
+## Configuration
+
+See `.env.example`. No secrets are committed. Without Twilio or LLM keys the
+server runs fully in mock mode.
+
+## Project layout
+
+- `src/dialogue.ts` — Pidgin/English dialogue engine, menu, orders/bookings/tickets
+- `src/app.ts` — Express routes, TwiML webhook, ConversationRelay WebSocket, mock chat
+- `src/twiml.ts` — TwiML generation and Twilio signature validation
+- `src/voice.ts` — ElevenLabs Nigerian-accent voice config from env
+- `src/tts.ts` — display text to spoken text (phonetic respellings, naira amounts)
+- `src/llm.ts` — optional LLM fallback for unknown questions
+- `public/index.html` — dashboard and mock chat
+- `tests/` — dialogue, TwiML/signature, HTTP and WebSocket relay tests
+
+## Roadmap
+
+- Persist orders/bookings in Postgres and notify the business on WhatsApp/SMS
+- Per-business menus, hours and locations from a config file or admin page
+- Outbound reminder calls before bookings
+- More Nigerian languages as transcription models allow
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
