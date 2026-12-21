@@ -89,9 +89,13 @@ export function createApp() {
     res.json({ sessionId, reply, session: s, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets, eventTickets: engine.eventTickets });
   });
 
-  app.get("/api/state", (_req, res) => res.json({
+  // Developer logs are private: only with DEVELOPER_LOGS=true in the server env.
+  app.get("/api/state", (_req, res) => {
+    if (process.env.DEVELOPER_LOGS !== "true") return res.status(404).json({ error: "Not found" });
+    res.json({
     sessions: [...sessions.values()], orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets, eventTickets: engine.eventTickets, events: EVENTS,
-  }));
+    });
+  });
   return { app, engine, sessions };
 }
 

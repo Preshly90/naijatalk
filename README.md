@@ -143,6 +143,19 @@ server runs fully in mock mode.
 - `public/index.html` — dashboard and mock chat
 - `tests/` — dialogue, TwiML/signature, HTTP and WebSocket relay tests
 
+
+## Redesigned customer UI
+
+The dashboard matches the NaijaTalk visual reference: dark green hero, clickable
+Call, Understand, Execute and Confirm stages with explanations and examples,
+quick actions, activity counts and event tickets. Voice controls use browser
+speech recognition and text to speech where supported, with text fallback;
+Try a Live Call starts a spoken conversation with the same agent. Customer
+registration and login live in a profile drawer, not on the main screen.
+Raw session JSON is removed from the customer interface. Developer logs are
+private behind `?dev=1`, the drawer developer toggle, and the server env
+`DEVELOPER_LOGS=true` for `/api/state` (404 otherwise).
+
 ## Roadmap
 
 - Persist orders/bookings in Postgres and notify the business on WhatsApp/SMS
