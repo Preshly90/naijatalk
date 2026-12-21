@@ -47,6 +47,24 @@ export function createApp() {
 
   // Customer profiles: register, login, saved details, history, event tickets.
   const accountError = (res: express.Response, e: unknown) => res.status(400).json({ error: e instanceof Error ? e.message : "Something went wrong" });
+  // Compatibility with the Vercel try-it API shape: /api/account?action=...
+  app.all("/api/account", (req, res) => {
+    const action = String(req.query.action || req.body?.action || "");
+    try {
+      if (action === "events") return res.json({ events: EVENTS });
+      if (action === "register") return res.json(profileStore.register(req.body || {}));
+      if (action === "login") return res.json(profileStore.login(req.body || {}));
+      if (action === "logout") { profileStore.logout(bearer(req)); return res.json({ ok: true }); }
+      if (action === "update") return res.json({ profile: profileStore.update(bearer(req), req.body || {}) });
+      if (action === "tickets") return res.json({ ticket: profileStore.buyTicket(bearer(req), String(req.body?.eventId || ""), Number(req.body?.quantity || 1)), history: profileStore.historyForToken(bearer(req)) });
+      if (action === "me") {
+        const profile = profileStore.profileForToken(bearer(req));
+        if (!profile) return res.status(401).json({ error: "Please log in again" });
+        return res.json({ profile, history: profileStore.historyForToken(bearer(req)) });
+      }
+      return res.status(400).json({ error: "Unknown action" });
+    } catch (e) { accountError(res, e); }
+  });
   app.post("/api/account/register", (req, res) => { try { res.json(profileStore.register(req.body || {})); } catch (e) { accountError(res, e); } });
   app.post("/api/account/login", (req, res) => { try { res.json(profileStore.login(req.body || {})); } catch (e) { accountError(res, e); } });
   app.post("/api/account/logout", (req, res) => { profileStore.logout(bearer(req)); res.json({ ok: true }); });

@@ -354,7 +354,7 @@ $('saveprofile').onclick=async()=>{try{
 /* events */
 async function loadEvents(){
  try{
-  const r=await fetch('/api/account?action=events');const j=await r.json();
+  let r=await fetch('/api/account?action=events');if(!r.ok)r=await fetch('/api/events');const j=await r.json();
   $('eventList').innerHTML=j.events.map(e=>`<div class="event"><b>${esc(e.name)}</b><p>${esc(e.date)}<br>${esc(e.venue)}<br>₦${Number(e.priceNgn).toLocaleString()} per ticket</p>
    <div class="row"><input type="number" min="1" max="20" value="1" id="qty-${esc(e.id)}" aria-label="Ticket quantity"><button class="btn" style="padding:11px 18px" onclick="buyTicket('${esc(e.id)}')">Buy ticket</button></div></div>`).join('');
  }catch(e){$('eventList').textContent='Events unavailable right now.'}
