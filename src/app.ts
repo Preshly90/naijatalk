@@ -1,0 +1,131 @@
+import express from "express";
+import { createServer, type Server } from "node:http";
+import { WebSocketServer, WebSocket } from "ws";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { DialogueEngine, newSession, type Session } from "./dialogue.js";
+import { conversationRelayTwiml, validTwilioSignature } from "./twiml.js";
+import { llmFallback } from "./llm.js";
+import { resolveVoiceConfig } from "./voice.js";
+import { spokenText } from "./tts.js";
+
+export interface RelayMessage { type: string; callSid?: string; from?: string; to?: string; voicePrompt?: string; digit?: string; utteranceUntilInterrupt?: string; customParameters?: Record<string, string> }
+
+export function createApp() {
+  const app = express();
+  const engine = new DialogueEngine();
+  const sessions = new Map<string, Session>();
+  app.use(express.urlencoded({ extended: false }));
+  app.use(express.json());
+  const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../public");
+  app.use(express.static(publicDir));
+
+  app.get("/health", (_req, res) => res.json({ ok: true, service: "naijatalk", mock: !process.env.TWILIO_ACCOUNT_SID, sessions: sessions.size }));
+
+  app.post("/twiml", (req, res) => {
+    if (process.env.VALIDATE_TWILIO_SIGNATURE === "true" && process.env.TWILIO_AUTH_TOKEN) {
+      const url = `${process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`}/twiml`;
+      if (!validTwilioSignature(process.env.TWILIO_AUTH_TOKEN, url, req.body ?? {}, String(req.get("x-twilio-signature") || ""))) {
+        return res.status(403).send("Invalid signature");
+      }
+    }
+    const base = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
+    const wssUrl = process.env.CONVERSATION_RELAY_WSS_URL || `${base.replace(/^http/, "ws")}/relay`;
+    const voice = resolveVoiceConfig();
+    res.type("text/xml").send(conversationRelayTwiml({
+      wssUrl, greeting: spokenText(engine.greeting("pidgin")),
+      ttsProvider: voice.ttsProvider,
+      voice: voice.voice,
+      elevenlabsTextNormalization: voice.elevenlabsTextNormalization,
+      transcriptionProvider: process.env.TWILIO_TRANSCRIPTION_PROVIDER || undefined,
+      language: process.env.TWILIO_LANGUAGE || "en-NG",
+    }));
+  });
+
+  // Mock chat: same engine judges can test in a browser without a phone call.
+  app.post("/api/mock/chat", async (req, res) => {
+    const sessionId = String(req.body?.sessionId || randomUUID());
+    let s = sessions.get(sessionId);
+    if (!s) { s = newSession(sessionId, undefined, String(req.body?.from || "+2348000000000")); sessions.set(sessionId, s); }
+    const text = String(req.body?.text || "");
+    if (!text) return res.json({ sessionId, reply: engine.greeting(s.lang), session: s });
+    let reply = engine.handle(s, text);
+    if (reply.startsWith("I don hear you") || reply.startsWith("I understand")) {
+      const llm = await llmFallback(text, s.lang);
+      if (llm) { reply = llm; s.turns[s.turns.length - 1] = { role: "agent", text: llm, at: new Date().toISOString() }; }
+    }
+    res.json({ sessionId, reply, session: s, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets });
+  });
+
+  app.get("/api/state", (_req, res) => res.json({
+    sessions: [...sessions.values()], orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets,
+  }));
+  return { app, engine, sessions };
+}
+
+export function attachRelay(server: Server, engine: DialogueEngine, sessions: Map<string, Session>) {
+  const wss = new WebSocketServer({ server, path: "/relay" });
+  wss.on("connection", (ws: WebSocket) => {
+    let session: Session | undefined;
+    let generation = 0; // bumped on interrupt so stale streamed tokens stop
+    const sendText = async (displayText: string) => {
+      const gen = ++generation;
+      const text = spokenText(displayText);
+      const chunks = text.match(/[^.!?]+[.!?]*\s*/g) || [text];
+      for (let i = 0; i < chunks.length; i++) {
+        if (gen !== generation || ws.readyState !== WebSocket.OPEN) return;
+        ws.send(JSON.stringify({ type: "text", token: chunks[i], last: i === chunks.length - 1, interruptible: true }));
+        if (i < chunks.length - 1) await new Promise((r) => setTimeout(r, 120));
+      }
+    };
+    ws.on("message", async (raw) => {
+      let msg: RelayMessage;
+      try { msg = JSON.parse(String(raw)); } catch { return; }
+      if (msg.type === "setup") {
+        const id = msg.callSid || randomUUID();
+        session = sessions.get(id) || newSession(id, msg.callSid, msg.from);
+        sessions.set(id, session);
+        session.turns.push({ role: "system", text: `Call connected from ${msg.from || "unknown"}`, at: new Date().toISOString() });
+        return;
+      }
+      if (!session) { session = newSession(randomUUID()); sessions.set(session.id, session); }
+      if (msg.type === "interrupt") {
+        generation++; // stop any in-flight reply: caller barged in
+        session.interrupted++;
+        session.turns.push({ role: "system", text: `Caller interrupted after hearing: "${msg.utteranceUntilInterrupt || ""}"`, at: new Date().toISOString() });
+        return;
+      }
+      if (msg.type === "dtmf") {
+        const map: Record<string, string> = { "1": "I wan order food", "2": "I wan book table for two", "3": "I get wahala, I need support", "0": "menu" };
+        const text = map[msg.digit || ""];
+        if (text) await sendText(engine.handle(session, text));
+        return;
+      }
+      if (msg.type === "prompt" && msg.voicePrompt) {
+        let reply = engine.handle(session, msg.voicePrompt);
+        if (reply.startsWith("I don hear you") || reply.startsWith("I understand")) {
+          const llm = await llmFallback(msg.voicePrompt, session.lang);
+          if (llm) { reply = llm; session.turns[session.turns.length - 1] = { role: "agent", text: llm, at: new Date().toISOString() }; }
+        }
+        await sendText(reply);
+        if (/\b(bye|thank you well well|finish)\b/i.test(msg.voicePrompt)) {
+          ws.send(JSON.stringify({ type: "end", handoffData: JSON.stringify({ sessionId: session.id }) }));
+        }
+        return;
+      }
+      if (msg.type === "error") {
+        session.turns.push({ role: "system", text: "ConversationRelay error event received", at: new Date().toISOString() });
+      }
+    });
+  });
+  return wss;
+}
+
+export function start(port = Number(process.env.PORT || 8080)) {
+  const { app, engine, sessions } = createApp();
+  const server = createServer(app);
+  attachRelay(server, engine, sessions);
+  server.listen(port, () => console.log(`NaijaTalk listening on :${port} (mock=${!process.env.TWILIO_ACCOUNT_SID})`));
+  return server;
+}
