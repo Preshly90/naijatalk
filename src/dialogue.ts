@@ -1,3 +1,6 @@
+import { EVENTS, type CustomerProfile, type EventTicket } from "./profiles.js";
+export { EVENTS };
+export type { CustomerProfile, EventTicket };
 export type Lang = "pidgin" | "english";
 export interface MenuItem { id: string; name: string; aliases: string[]; priceNgn: number; unit: string }
 export const MENU: MenuItem[] = [
@@ -9,8 +12,8 @@ export const MENU: MenuItem[] = [
 ];
 export const SERVICES = ["haircut", "braiding", "table for two", "table for four", "repair check", "delivery slot"];
 export interface Turn { role: "caller" | "agent" | "system"; text: string; at: string }
-export interface Order { id: string; item: string; quantity: number; totalNgn: number; name?: string; phone?: string; status: "confirmed"; createdAt: string }
-export interface Booking { id: string; service: string; when: string; whenRaw?: string; name?: string; phone?: string; status: "confirmed"; createdAt: string }
+export interface Order { id: string; item: string; quantity: number; totalNgn: number; name?: string; phone?: string; email?: string; address?: string; customerId?: string; status: "confirmed"; createdAt: string }
+export interface Booking { id: string; service: string; when: string; whenRaw?: string; name?: string; phone?: string; email?: string; customerId?: string; status: "confirmed"; createdAt: string }
 export type TicketPriority = "normal" | "high" | "urgent";
 export type TicketResolution = "replacement" | "refund" | "callback" | "human" | "advice";
 export interface Ticket {
@@ -21,9 +24,9 @@ export interface Ticket {
 }
 export interface Session {
   id: string; callSid?: string; from?: string; lang: Lang; turns: Turn[];
-  stage: "idle" | "order_quantity" | "order_name" | "order_confirm" | "booking_when" | "booking_name" | "booking_confirm" | "support_issue" | "support_resolution" | "support_callback" | "support_confirm";
+  stage: "idle" | "order_quantity" | "order_name" | "order_confirm" | "booking_when" | "booking_name" | "booking_confirm" | "support_issue" | "support_resolution" | "support_callback" | "support_confirm" | "ticket_event" | "ticket_quantity" | "ticket_name" | "ticket_confirm";
   draft: Record<string, string | number>; interrupted: number; createdAt: string; updatedAt: string;
-  callerName?: string; greeted?: boolean; lastOrderId?: string; pendingHandoff?: boolean;
+  callerName?: string; greeted?: boolean; lastOrderId?: string; pendingHandoff?: boolean; profile?: CustomerProfile;
 }
 // Port Harcourt Pidgin markers. Kept to everyday expressions people actually
 // use on the phone in PH, not stage slang.
@@ -97,12 +100,12 @@ export function parseResolution(text: string): TicketResolution | undefined {
   return undefined;
 }
 export class DialogueEngine {
-  orders: Order[] = []; bookings: Booking[] = []; tickets: Ticket[] = [];
+  orders: Order[] = []; bookings: Booking[] = []; tickets: Ticket[] = []; eventTickets: EventTicket[] = [];
   constructor(private business = process.env.BUSINESS_NAME || "Mama Nkechi Kitchen and Stores") {}
   greeting(lang: Lang = "pidgin"): string {
     return lang === "pidgin"
-      ? `How far, welcome to ${this.business}. Na NaijaTalk be this, we dey here for Port Harcourt. You fit order food, book service, or tell us if any wahala dey. Wetin you wan make we do for you?`
-      : `Welcome to ${this.business}. This is NaijaTalk. You can order food, book a service, or report a problem. How can I help?`;
+      ? `How far, welcome to ${this.business}. Na NaijaTalk be this, we dey here for Port Harcourt. You fit order food, book service, buy event ticket, or tell us if any wahala dey. Wetin you wan make we do for you?`
+      : `Welcome to ${this.business}. This is NaijaTalk. You can order food, book a service, buy event tickets, or report a problem. How can I help?`;
   }
   // Serve the full welcome once per session and record it, so a caller who
   // then says "How far" does not hear the whole greeting again.
@@ -154,7 +157,7 @@ export class DialogueEngine {
     const escalated = s.draft.escalated === "yes" || resolution === "human" || priority === "urgent";
     const sla = priority === "urgent" ? "manager callback within 15 minutes" : priority === "high" ? "callback within 1 hour" : "callback within 4 working hours";
     const ticket: Ticket = {
-      id: `SUP-${1001 + this.tickets.length}`, issue: String(s.draft.issue || ""), name: s.callerName, phone: s.from,
+      id: `SUP-${1001 + this.tickets.length}`, issue: String(s.draft.issue || ""), name: s.callerName, phone: s.profile?.phone || s.from,
       category: String(s.draft.category || "general"), priority,
       sentiment: (String(s.draft.sentiment || "upset") as Ticket["sentiment"]),
       resolution, orderId: s.draft.orderId ? String(s.draft.orderId) : undefined,
@@ -174,6 +177,34 @@ export class DialogueEngine {
     return this.say(s,
       `${who}thank you for your patience. Ticket na ${ticket.id}, priority ${priority}. ${actionPidgin}. ${sla}. Sorry again for the wahala, abeg. Anything else wey I fit do for you?`,
       `${who}thank you for your patience. Your ticket is ${ticket.id}, priority ${priority}. ${actionEn}. ${sla}. Sorry again for the trouble. Is there anything else I can do?`);
+  }
+
+  private eventList(s: Session): string {
+    const list = EVENTS.map((e, i) => `${i + 1}. ${e.name}, ${e.date}, ${e.venue}, ${money(e.priceNgn)} per ticket`).join("; ");
+    return this.say(s, `Events wey dey: ${list}. Which one you wan buy ticket for? Talk the number or the name.`, `Events available: ${list}. Which would you like tickets for? Say the number or name.`);
+  }
+  private ticketConfirmPrompt(s: Session): string {
+    const ev = EVENTS.find((e) => e.id === s.draft.eventId)!;
+    const total = ev.priceNgn * Number(s.draft.quantity);
+    s.stage = "ticket_confirm";
+    return this.say(s,
+      `${s.draft.name}, na ${s.draft.quantity} ticket for ${ev.name}, ${ev.date} for ${ev.venue}. Total na ${money(total)}. Na demo, we no go charge you. Make I confirm am? Talk yes or no.`,
+      `${s.draft.name}, that is ${s.draft.quantity} ticket(s) for ${ev.name}, ${ev.date} at ${ev.venue}. Total ${money(total)}. This is a demo, you will not be charged. Shall I confirm? Say yes or no.`);
+  }
+  private startTicket(s: Session, text: string): string {
+    const t = text.toLowerCase();
+    const ev = EVENTS.find((e) => e.aliases.some((a) => t.includes(a)) || t.includes(e.name.toLowerCase()));
+    if (!ev) { s.stage = "ticket_event"; return this.eventList(s); }
+    s.draft = { eventId: ev.id };
+    const q = parseQuantity(text.replace(/ticket[s]?/gi, ""));
+    if (q && q <= 20 && /\b(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b/i.test(text) && !/\b202\d\b/.test(text)) {
+      s.draft.quantity = q;
+      if (s.callerName) { s.draft.name = s.callerName; return this.ticketConfirmPrompt(s); }
+      s.stage = "ticket_name";
+      return this.say(s, `Na so, ${q} ticket for ${ev.name}. Wetin be your name?`, `${q} ticket(s) for ${ev.name}. What is your name?`);
+    }
+    s.stage = "ticket_quantity";
+    return this.say(s, `${ev.name} ticket na ${money(ev.priceNgn)} each, ${ev.date}. How many ticket you wan?`, `${ev.name} tickets are ${money(ev.priceNgn)} each, ${ev.date}. How many would you like?`);
   }
   handle(s: Session, raw: string): string {
     const text = raw.trim(); s.lang = detectLang(text, s.lang);
@@ -196,7 +227,7 @@ export class DialogueEngine {
       if (no(text) && !yes(text)) { s.stage = "idle"; s.draft = {}; return this.say(s, "No wahala at all, I don cancel am. Wetin else you wan make we do?", "No problem, I have cancelled it. What else can I do?"); }
       if (!yes(text)) return this.say(s, "Abeg, talk yes make I confirm am, or no make I cancel am.", "Please say yes to confirm, or no to cancel.");
       const item = MENU.find((m) => m.id === s.draft.itemId)!;
-      const order: Order = { id: `ORD-${1001 + this.orders.length}`, item: item.name, quantity: Number(s.draft.quantity), totalNgn: item.priceNgn * Number(s.draft.quantity), name: String(s.draft.name), phone: s.from, status: "confirmed", createdAt: new Date().toISOString() };
+      const order: Order = { id: `ORD-${1001 + this.orders.length}`, item: item.name, quantity: Number(s.draft.quantity), totalNgn: item.priceNgn * Number(s.draft.quantity), name: String(s.draft.name), phone: s.profile?.phone || s.from, email: s.profile?.email, address: s.profile?.address || undefined, customerId: s.profile?.id, status: "confirmed", createdAt: new Date().toISOString() };
       this.orders.push(order); s.lastOrderId = order.id; s.stage = "idle"; s.draft = {};
       return this.say(s, `Na so, order ${order.id} don confirm. Total na ${money(order.totalNgn)}. We go call you once e ready, e no go tey. Thank you well-well.`, `Done. Order ${order.id} is confirmed. Total is ${money(order.totalNgn)}. We will call you when it is ready. Thank you.`);
     }
@@ -213,9 +244,36 @@ export class DialogueEngine {
     if (s.stage === "booking_confirm") {
       if (no(text) && !yes(text)) { s.stage = "idle"; s.draft = {}; return this.say(s, "No wahala at all, booking don cancel.", "No problem, the booking is cancelled."); }
       if (!yes(text)) return this.say(s, "Abeg talk yes or no.", "Please say yes or no.");
-      const booking: Booking = { id: `BKG-${1001 + this.bookings.length}`, service: String(s.draft.service), when: String(s.draft.when), whenRaw: s.draft.whenRaw ? String(s.draft.whenRaw) : undefined, name: String(s.draft.name), phone: s.from, status: "confirmed", createdAt: new Date().toISOString() };
+      const booking: Booking = { id: `BKG-${1001 + this.bookings.length}`, service: String(s.draft.service), when: String(s.draft.when), whenRaw: s.draft.whenRaw ? String(s.draft.whenRaw) : undefined, name: String(s.draft.name), phone: s.profile?.phone || s.from, email: s.profile?.email, customerId: s.profile?.id, status: "confirmed", createdAt: new Date().toISOString() };
       this.bookings.push(booking); s.stage = "idle"; s.draft = {};
       return this.say(s, `Booking ${booking.id} don confirm for ${booking.when}. We dey expect you, take am easy come.`, `Booking ${booking.id} is confirmed for ${booking.when}. We look forward to seeing you.`);
+    }
+
+    if (s.stage === "ticket_event") {
+      const n = parseQuantity(text);
+      const ev = (n && EVENTS[n - 1]) || EVENTS.find((e) => e.aliases.some((a) => t.includes(a)));
+      if (!ev) return this.eventList(s);
+      return this.startTicket(s, ev.name);
+    }
+    if (s.stage === "ticket_quantity") {
+      const q = parseQuantity(text);
+      if (!q) return this.say(s, "No wahala. How many ticket you wan, like one or two?", "How many tickets would you like, for example one or two?");
+      s.draft.quantity = q;
+      if (s.callerName) { s.draft.name = s.callerName; return this.ticketConfirmPrompt(s); }
+      s.stage = "ticket_name";
+      return this.say(s, "Na so. Wetin be your name for the ticket?", "Great. What name should be on the ticket?");
+    }
+    if (s.stage === "ticket_name") {
+      s.draft.name = cleanName(text); s.callerName = String(s.draft.name);
+      return this.ticketConfirmPrompt(s);
+    }
+    if (s.stage === "ticket_confirm") {
+      if (no(text) && !yes(text)) { s.stage = "idle"; s.draft = {}; return this.say(s, "No wahala at all, ticket don cancel. Nothing charged.", "No problem, the ticket purchase is cancelled. Nothing was charged."); }
+      if (!yes(text)) return this.say(s, "Abeg talk yes make I confirm ticket, or no make I cancel am.", "Please say yes to confirm the tickets, or no to cancel.");
+      const ev = EVENTS.find((e) => e.id === s.draft.eventId)!;
+      const ticket: EventTicket = { id: `TKT-${1001 + this.eventTickets.length}`, eventId: ev.id, event: ev.name, venue: ev.venue, date: ev.date, quantity: Number(s.draft.quantity), totalNgn: ev.priceNgn * Number(s.draft.quantity), name: String(s.draft.name), phone: s.profile?.phone || s.from, email: s.profile?.email, status: "confirmed", payment: "demo-no-charge", createdAt: new Date().toISOString() };
+      this.eventTickets.push(ticket); s.stage = "idle"; s.draft = {};
+      return this.say(s, `Na so, ticket ${ticket.id} don confirm: ${ticket.quantity} ticket for ${ev.name}, ${ev.date}. Total na ${money(ticket.totalNgn)}, demo so nothing charged. Show this code for gate. Thank you well-well.`, `Done. Ticket ${ticket.id} is confirmed: ${ticket.quantity} ticket(s) for ${ev.name}, ${ev.date}. Total ${money(ticket.totalNgn)}, demo so nothing was charged. Show this code at the gate. Thank you.`);
     }
     if (s.stage === "support_issue") return this.beginComplaint(s, text);
     if (s.stage === "support_resolution") {
@@ -282,6 +340,11 @@ export class DialogueEngine {
       }
       s.stage = "order_quantity";
       return this.say(s, `${item.name} na ${money(item.priceNgn)} per ${item.unit}. How many you wan make we do?`, `${item.name} is ${money(item.priceNgn)} per ${item.unit}. How many would you like?`);
+    }
+
+    if (/\b(ticket|tickets|event|events|concert|comedy|festival)\b/i.test(text) && !/\b(SUP|support)\b/i.test(text)) {
+      if (/\b(wetin|what|list|show|available|dey)\b/i.test(text) && !/\b(buy|wan|want|book|get)\b/i.test(text)) { s.stage = "ticket_event"; return this.eventList(s); }
+      return this.startTicket(s, text);
     }
     if (/\b(book|booking|appointment|reserve|schedule)\b/i.test(text)) {
       const service = SERVICES.find((x) => t.includes(x)) || "table for two";

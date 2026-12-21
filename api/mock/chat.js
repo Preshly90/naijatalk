@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { DialogueEngine, newSession } from "../../dist/src/dialogue.js";
 import { llmFallback } from "../../dist/src/llm.js";
 
-const STAGES = new Set(["idle", "order_quantity", "order_name", "order_confirm", "booking_when", "booking_name", "booking_confirm", "support_issue", "support_resolution", "support_callback", "support_confirm"]);
+const STAGES = new Set(["idle", "order_quantity", "order_name", "order_confirm", "booking_when", "booking_name", "booking_confirm", "support_issue", "support_resolution", "support_callback", "support_confirm", "ticket_event", "ticket_quantity", "ticket_name", "ticket_confirm"]);
 
 function restoreSession(input, sessionId, from) {
   if (!input || typeof input !== "object" || !STAGES.has(input.stage)) {
@@ -20,6 +20,7 @@ function restoreSession(input, sessionId, from) {
   s.interrupted = Number(input.interrupted) || 0;
   if (typeof input.callerName === "string" && input.callerName.trim()) s.callerName = input.callerName.trim().slice(0, 80);
   s.lastOrderId = typeof input.lastOrderId === "string" ? input.lastOrderId : undefined;
+  if (input.profile && typeof input.profile === "object" && input.profile.name) s.profile = input.profile;
   s.greeted = input.greeted === true || s.turns.some((t) => t.role === "agent" && /welcome to/i.test(String(t.text || "")));
   if (input.createdAt) s.createdAt = String(input.createdAt);
   return s;
@@ -36,6 +37,9 @@ export default async function handler(req, res) {
   engine.orders = list(body.orders);
   engine.bookings = list(body.bookings);
   engine.tickets = list(body.tickets);
+  engine.eventTickets = list(body.eventTickets);
+  const profile = body.profile && typeof body.profile === "object" && body.profile.name ? body.profile : null;
+  if (profile) { session.profile = profile; session.callerName = String(profile.name).slice(0, 80); if (profile.phone) session.from = String(profile.phone); }
   if (!session.callerName) {
     const named = [...engine.bookings].reverse().find((b) => b?.name) || [...engine.orders].reverse().find((o) => o?.name);
     if (named) session.callerName = String(named.name).slice(0, 80);
@@ -43,12 +47,12 @@ export default async function handler(req, res) {
 
   const text = String(body.text || "").slice(0, 1000);
   if (!text) {
-    return res.json({ sessionId, reply: session.greeted ? engine.handle(session, "hello") : engine.greet(session), session, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets });
+    return res.json({ sessionId, reply: session.greeted ? engine.handle(session, "hello") : engine.greet(session), session, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets, eventTickets: engine.eventTickets });
   }
   let reply = engine.handle(session, text);
   if (reply.startsWith("I don hear you") || reply.startsWith("I understand")) {
     const llm = await llmFallback(text, session.lang);
     if (llm) { reply = llm; session.turns[session.turns.length - 1] = { role: "agent", text: llm, at: new Date().toISOString() }; }
   }
-  return res.json({ sessionId, reply, session, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets });
+  return res.json({ sessionId, reply, session, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets, eventTickets: engine.eventTickets });
 }

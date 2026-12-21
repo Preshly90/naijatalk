@@ -49,6 +49,15 @@ Twilio STT/TTS ◀── text tokens ── WebSocket server ──▶ Dialogue 
   with handoff data (`escalateToHuman`, optional `BUSINESS_PHONE` transfer).
 - **DTMF fallback:** press 1 to order, 2 to book, 3 for support, 0 for menu.
   Inside a complaint, 1-4 choose the resolution.
+- **Customer profiles:** register or log in with name, phone, email, address
+  and preferences. Passwords are hashed with salted scrypt, never stored in
+  plain text. Saved details auto-fill orders, bookings, event tickets and
+  complaints, and the profile dashboard shows order history, bookings, event
+  tickets and complaint history. Demo accounts live in server memory plus
+  browser storage; production should use a database.
+- **Event tickets:** buy tickets for listed Port Harcourt events by chat,
+  voice or the dashboard Buy button, with quantity, total and a confirmation
+  code. Demo only, no real payment is taken.
 - **Dashboard:** live transcripts, orders, bookings and tickets, plus a mock
   chat that runs the exact same engine judges can test without calling.
 
@@ -123,7 +132,9 @@ server runs fully in mock mode.
 
 ## Project layout
 
-- `src/dialogue.ts` — Pidgin/English dialogue engine, menu, orders/bookings/tickets
+- `src/dialogue.ts` — Pidgin/English dialogue engine, menu, orders/bookings/tickets/events
+- `src/profiles.ts` — customer accounts, scrypt password hashing, sessions, history, event catalogue and ticket purchase
+- `api/account.js` — Vercel profile API (register, login, update, history, tickets, events)
 - `src/app.ts` — Express routes, TwiML webhook, ConversationRelay WebSocket, mock chat
 - `src/twiml.ts` — TwiML generation and Twilio signature validation
 - `src/voice.ts` — ElevenLabs Nigerian-accent voice config from env

@@ -9,6 +9,7 @@ import { conversationRelayTwiml, validTwilioSignature } from "./twiml.js";
 import { llmFallback } from "./llm.js";
 import { resolveVoiceConfig } from "./voice.js";
 import { spokenText } from "./tts.js";
+import { EVENTS, profileStore, bearer } from "./profiles.js";
 
 export interface RelayMessage { type: string; callSid?: string; from?: string; to?: string; voicePrompt?: string; digit?: string; utteranceUntilInterrupt?: string; customParameters?: Record<string, string> }
 
@@ -43,23 +44,53 @@ export function createApp() {
     }));
   });
 
+
+  // Customer profiles: register, login, saved details, history, event tickets.
+  const accountError = (res: express.Response, e: unknown) => res.status(400).json({ error: e instanceof Error ? e.message : "Something went wrong" });
+  app.post("/api/account/register", (req, res) => { try { res.json(profileStore.register(req.body || {})); } catch (e) { accountError(res, e); } });
+  app.post("/api/account/login", (req, res) => { try { res.json(profileStore.login(req.body || {})); } catch (e) { accountError(res, e); } });
+  app.post("/api/account/logout", (req, res) => { profileStore.logout(bearer(req)); res.json({ ok: true }); });
+  app.get("/api/account/me", (req, res) => {
+    const profile = profileStore.profileForToken(bearer(req));
+    if (!profile) return res.status(401).json({ error: "Please log in again" });
+    res.json({ profile, history: profileStore.historyForToken(bearer(req)) });
+  });
+  app.put("/api/account/me", (req, res) => { try { res.json({ profile: profileStore.update(bearer(req), req.body || {}) }); } catch (e) { accountError(res, e); } });
+  app.get("/api/events", (_req, res) => res.json({ events: EVENTS }));
+  app.post("/api/account/tickets", (req, res) => {
+    try { res.json({ ticket: profileStore.buyTicket(bearer(req), String(req.body?.eventId || ""), Number(req.body?.quantity || 1)), history: profileStore.historyForToken(bearer(req)) }); }
+    catch (e) { accountError(res, e); }
+  });
+  app.post("/api/account/history", (req, res) => {
+    try {
+      const token = bearer(req);
+      for (const kind of ["orders", "bookings", "tickets", "eventTickets"] as const) {
+        if (Array.isArray(req.body?.[kind])) profileStore.record(token, kind, req.body[kind]);
+      }
+      res.json({ history: profileStore.historyForToken(token) });
+    } catch (e) { accountError(res, e); }
+  });
+
   // Mock chat: same engine judges can test in a browser without a phone call.
   app.post("/api/mock/chat", async (req, res) => {
     const sessionId = String(req.body?.sessionId || randomUUID());
     let s = sessions.get(sessionId);
     if (!s) { s = newSession(sessionId, undefined, String(req.body?.from || "+2348000000000")); sessions.set(sessionId, s); }
+    const profile = profileStore.profileForToken(bearer(req)) || (req.body?.profile?.name ? req.body.profile : null);
+    if (profile) { s.profile = profile; s.callerName = profile.name; if (profile.phone) s.from = profile.phone; }
     const text = String(req.body?.text || "");
-    if (!text) return res.json({ sessionId, reply: s.greeted ? engine.handle(s, "hello") : engine.greet(s), session: s });
+    if (!text) return res.json({ sessionId, reply: s.greeted ? engine.handle(s, "hello") : engine.greet(s), session: s, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets, eventTickets: engine.eventTickets });
     let reply = engine.handle(s, text);
     if (reply.startsWith("I don hear you") || reply.startsWith("I understand")) {
       const llm = await llmFallback(text, s.lang);
       if (llm) { reply = llm; s.turns[s.turns.length - 1] = { role: "agent", text: llm, at: new Date().toISOString() }; }
     }
-    res.json({ sessionId, reply, session: s, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets });
+    try { const token = bearer(req); if (token) { profileStore.record(token, "orders", engine.orders); profileStore.record(token, "bookings", engine.bookings); profileStore.record(token, "tickets", engine.tickets); profileStore.record(token, "eventTickets", engine.eventTickets); } } catch { /* guest chat */ }
+    res.json({ sessionId, reply, session: s, orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets, eventTickets: engine.eventTickets });
   });
 
   app.get("/api/state", (_req, res) => res.json({
-    sessions: [...sessions.values()], orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets,
+    sessions: [...sessions.values()], orders: engine.orders, bookings: engine.bookings, tickets: engine.tickets, eventTickets: engine.eventTickets, events: EVENTS,
   }));
   return { app, engine, sessions };
 }
