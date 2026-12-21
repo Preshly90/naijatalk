@@ -40,7 +40,15 @@ Twilio STT/TTS ◀── text tokens ── WebSocket server ──▶ Dialogue 
 - **Dashboard:** live transcripts, orders, bookings and tickets, plus a mock
   chat that runs the exact same engine judges can test without calling.
 
-## Deploy
+## Try it live
+
+**https://naijatalk-mu.vercel.app** — dashboard and mock chat in Port Harcourt
+Pidgin, no phone needed. This Vercel deployment is the try-it version:
+stateless serverless routes in `api/` run the same dialogue engine, with the
+session travelling in each reply. The Twilio ConversationRelay WebSocket
+server (`src/app.ts`) still needs a long-lived host, below.
+
+## Deploy the voice server
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Preshly90/naijatalk)
 

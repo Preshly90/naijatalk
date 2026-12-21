@@ -13,10 +13,13 @@ ConversationRelay needs a long-lived WebSocket server at a public `wss://` URL.
 ## Fly.io / Railway
 Same build/start commands. Set `PORT` from the platform (already honoured).
 
-## Vercel
-Not suitable for the voice server: serverless functions cannot hold the
-ConversationRelay WebSocket. Vercel can host a static landing page that links
-to the Render/Fly dashboard and mock chat.
+## Vercel (try-it version, live)
+https://naijatalk-mu.vercel.app hosts the dashboard and mock chat. Serverless
+routes in `api/` (`/api/mock/chat`, `/api/health`, `/api/state`) run the same
+dialogue engine statelessly: the browser sends the session back with each
+message. Not suitable for the voice server itself: serverless functions
+cannot hold the ConversationRelay WebSocket, so `/twiml` and `/relay` stay on
+the long-lived host above.
 
 ## Twilio console checklist
 1. Upgrade account with hackathon promo code (ConversationRelay blocked on trial).

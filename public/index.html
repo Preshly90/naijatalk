@@ -29,15 +29,15 @@ pre{white-space:pre-wrap;word-break:break-word;color:var(--muted);font-size:13px
 <section class="card"><h2>Live orders, bookings, tickets, transcripts</h2><pre id="state">Loading…</pre></section>
 </main>
 <script>
-let sessionId=null;const log=document.getElementById('log');
+let sessionId=null,state={session:null,orders:[],bookings:[],tickets:[]};const log=document.getElementById('log');
 function bubble(text,who){const d=document.createElement('div');d.className='bubble '+who;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight}
 async function send(text){
  if(text)bubble(text,'caller');
- const r=await fetch('/api/mock/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sessionId,text})});
- const j=await r.json();sessionId=j.sessionId;bubble(j.reply,'agent');refresh();
+ const r=await fetch('/api/mock/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sessionId,text,...state})});
+ const j=await r.json();sessionId=j.sessionId;state={session:j.session,orders:j.orders||[],bookings:j.bookings||[],tickets:j.tickets||[]};bubble(j.reply,'agent');refresh();
 }
-async function refresh(){const r=await fetch('/api/state');document.getElementById('state').textContent=JSON.stringify(await r.json(),null,2)}
+function refresh(){document.getElementById('state').textContent=JSON.stringify({session:state.session,orders:state.orders,bookings:state.bookings,tickets:state.tickets},null,2)}
 document.getElementById('f').onsubmit=e=>{e.preventDefault();const t=document.getElementById('t');send(t.value);t.value=''};
 document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>send(c.textContent));
-send('');setInterval(refresh,4000);
+send('');
 </script></body></html>
