@@ -40,9 +40,11 @@ test("support ticket, menu, hours, location", () => {
   assert.match(e.handle(s, "Wetin una get for menu?"), /Jollof/);
   assert.match(e.handle(s, "When una dey open?"), /8/);
   assert.match(e.handle(s, "Where una dey?"), /Port Harcourt/);
-  e.handle(s, "My order late, wahala dey");
-  assert.match(e.handle(s, "Driver never reach since one hour"), /SUP-1001/);
+  assert.match(e.handle(s, "My order late, wahala dey"), /sorry/i);
+  assert.match(e.handle(s, "3"), /call/i);
+  assert.match(e.handle(s, "Yes"), /SUP-1001/);
   assert.equal(e.tickets.length, 1);
+  assert.equal(e.tickets[0].resolution, "callback");
 });
 
 test("price question does not start an order", () => {
@@ -93,9 +95,11 @@ test("caller name remembered across order, booking and support", () => {
   assert.match(e.handle(s, "Abeg I wan one suya"), /Precious.*confirm/i);
   assert.match(e.handle(s, "Yes"), /ORD-1002/);
   // Support ticket carries the name.
-  e.handle(s, "My order late, wahala dey");
-  assert.match(e.handle(s, "E never reach"), /Precious/);
+  assert.match(e.handle(s, "My order late, wahala dey"), /Precious/);
+  e.handle(s, "1");
+  assert.match(e.handle(s, "Yes"), /SUP-1001/);
   assert.equal(e.tickets[0].name, "Precious");
+  assert.equal(e.tickets[0].orderId, "ORD-1002");
 });
 
 test("relative booking dates normalise to calendar dates", () => {
@@ -111,4 +115,56 @@ test("relative booking dates normalise to calendar dates", () => {
   e.handle(s, "Precious");
   assert.match(e.handle(s, "Yes"), /BKG-1001 don confirm for \w+ \d{1,2} \w+ \d{4}, 7:00 pm/);
   assert.equal(e.bookings[0].whenRaw, "Tomorrow 7pm");
+});
+
+test("angry complaint: apology, de-escalation, refund with priority", () => {
+  const e = new DialogueEngine(); const s = newSession("c1", "CA9", "+2348012345678");
+  e.handle(s, "Abeg I wan two jollof"); e.handle(s, "Na Precious"); e.handle(s, "Yes");
+  const reply = e.handle(s, "I dey vex, una service useless, my order ORD-1001 never reach since one hour");
+  assert.match(reply, /understand why you dey vex/i);
+  assert.match(reply, /priority na high/);
+  assert.match(reply, /1 for fresh replacement, 2 for refund/);
+  assert.match(e.handle(s, "I wan refund"), /refund.*ORD-1001/i);
+  const done = e.handle(s, "Yes");
+  assert.match(done, /SUP-1001/); assert.match(done, /refund request/);
+  assert.equal(e.tickets[0].category, "late or missing delivery");
+  assert.equal(e.tickets[0].priority, "high");
+  assert.equal(e.tickets[0].sentiment, "angry");
+  assert.equal(e.tickets[0].resolution, "refund");
+});
+
+test("complaint can switch from replacement to manager escalation", () => {
+  const e = new DialogueEngine(); const s = newSession("c2");
+  e.handle(s, "The food cold and wrong, wahala dey");
+  e.handle(s, "1");
+  assert.match(e.handle(s, "No"), /Wetin go make you happy/);
+  const done = e.handle(s, "4");
+  assert.match(done, /escalate am to manager/);
+  assert.equal(e.tickets[0].status, "escalated");
+  assert.equal(e.tickets[0].escalated, true);
+  assert.equal(s.pendingHandoff, true);
+});
+
+test("callback complaint captures another number", () => {
+  const e = new DialogueEngine(); const s = newSession("c3", undefined, "+2348000000000");
+  e.handle(s, "My suya cold, I no happy at all");
+  e.handle(s, "callback");
+  assert.match(e.handle(s, "08031234567"), /SUP-1001/);
+  assert.equal(e.tickets[0].callbackPhone, "08031234567");
+});
+
+test("food safety complaint is urgent and escalated at once", () => {
+  const e = new DialogueEngine(); const s = newSession("c4");
+  const reply = e.handle(s, "I don vomit after I chop the egusi, I dey sick");
+  assert.match(reply, /health matter/);
+  assert.match(reply, /medical help/);
+  assert.equal(e.tickets[0].priority, "urgent");
+  assert.equal(e.tickets[0].status, "escalated");
+  assert.match(e.tickets[0].sla, /15 minutes/);
+});
+
+test("direct human request escalates politely", () => {
+  const e = new DialogueEngine(); const s = newSession("c5");
+  assert.match(e.handle(s, "I wan talk to manager"), /escalate am to manager/);
+  assert.equal(e.tickets[0].resolution, "human");
 });

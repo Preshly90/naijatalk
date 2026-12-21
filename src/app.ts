@@ -98,9 +98,19 @@ export function attachRelay(server: Server, engine: DialogueEngine, sessions: Ma
         return;
       }
       if (msg.type === "dtmf") {
-        const map: Record<string, string> = { "1": "I wan order food", "2": "I wan book table for two", "3": "I get wahala, I need support", "0": "menu" };
-        const text = map[msg.digit || ""];
-        if (text) await sendText(engine.handle(session, text));
+        // Inside a complaint, digits choose the resolution (1 replacement,
+        // 2 refund, 3 callback, 4 manager). Elsewhere they are the menu.
+        if (session.stage.startsWith("support_")) {
+          await sendText(engine.handle(session, msg.digit || ""));
+        } else {
+          const map: Record<string, string> = { "1": "I wan order food", "2": "I wan book table for two", "3": "I get wahala, I need support", "0": "menu" };
+          const text = map[msg.digit || ""];
+          if (text) await sendText(engine.handle(session, text));
+        }
+        if (session.pendingHandoff) {
+          session.pendingHandoff = false;
+          ws.send(JSON.stringify({ type: "end", handoffData: JSON.stringify({ sessionId: session.id, escalateToHuman: true, transferTo: process.env.BUSINESS_PHONE || null }) }));
+        }
         return;
       }
       if (msg.type === "prompt" && msg.voicePrompt) {
@@ -110,6 +120,11 @@ export function attachRelay(server: Server, engine: DialogueEngine, sessions: Ma
           if (llm) { reply = llm; session.turns[session.turns.length - 1] = { role: "agent", text: llm, at: new Date().toISOString() }; }
         }
         await sendText(reply);
+        if (session.pendingHandoff) {
+          session.pendingHandoff = false;
+          ws.send(JSON.stringify({ type: "end", handoffData: JSON.stringify({ sessionId: session.id, escalateToHuman: true, transferTo: process.env.BUSINESS_PHONE || null }) }));
+          return;
+        }
         if (/\b(bye|thank you well well|finish)\b/i.test(msg.voicePrompt)) {
           ws.send(JSON.stringify({ type: "end", handoffData: JSON.stringify({ sessionId: session.id }) }));
         }

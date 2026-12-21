@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { DialogueEngine, newSession } from "../../dist/src/dialogue.js";
 import { llmFallback } from "../../dist/src/llm.js";
 
-const STAGES = new Set(["idle", "order_quantity", "order_name", "order_confirm", "booking_when", "booking_name", "booking_confirm", "support_issue"]);
+const STAGES = new Set(["idle", "order_quantity", "order_name", "order_confirm", "booking_when", "booking_name", "booking_confirm", "support_issue", "support_resolution", "support_callback", "support_confirm"]);
 
 function restoreSession(input, sessionId, from) {
   if (!input || typeof input !== "object" || !STAGES.has(input.stage)) {
@@ -19,6 +19,7 @@ function restoreSession(input, sessionId, from) {
   s.turns = Array.isArray(input.turns) ? input.turns.slice(-60) : [];
   s.interrupted = Number(input.interrupted) || 0;
   if (typeof input.callerName === "string" && input.callerName.trim()) s.callerName = input.callerName.trim().slice(0, 80);
+  s.lastOrderId = typeof input.lastOrderId === "string" ? input.lastOrderId : undefined;
   s.greeted = input.greeted === true || s.turns.some((t) => t.role === "agent" && /welcome to/i.test(String(t.text || "")));
   if (input.createdAt) s.createdAt = String(input.createdAt);
   return s;

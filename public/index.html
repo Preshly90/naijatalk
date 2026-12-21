@@ -18,13 +18,13 @@ button{padding:12px 16px;border:0;border-radius:10px;background:var(--accent);fo
 pre{white-space:pre-wrap;word-break:break-word;color:var(--muted);font-size:13px;max-height:420px;overflow:auto}
 </style></head><body>
 <header><h1>Naija<span>Talk</span></h1>
-<p class="sub">Pidgin and English voice agent for Nigerian businesses, built on Twilio ConversationRelay. Customers call, talk naturally, order food, book a service or report a problem. Try the same dialogue engine below, no phone needed.</p></header>
+<p class="sub">Pidgin and English voice agent for Nigerian businesses, built on Twilio ConversationRelay. Customers call, talk naturally, order food, book a service or report a problem and get a polite resolution: replacement, refund, callback or manager. Try the same dialogue engine below, no phone needed.</p></header>
 <main>
 <section class="card"><h2>Talk to the agent</h2><div id="log"></div>
 <form id="f"><input id="t" placeholder="Abeg I wan two jollof" autocomplete="off"><button>Send</button></form>
 <div class="chips">
 <button class="chip">Abeg I wan two jollof</button><button class="chip">How much be suya?</button>
-<button class="chip">I wan book table for two</button><button class="chip">My order late, wahala dey</button>
+<button class="chip">I wan book table for two</button><button class="chip">My order late, wahala dey, I dey vex</button><button class="chip">The food cold and wrong, I wan refund</button><button class="chip">I wan talk to manager</button>
 <button class="chip">Wetin una get for menu?</button></div></section>
 <section class="card"><h2>Live orders, bookings, tickets, transcripts</h2><pre id="state">Loading…</pre></section>
 </main>
@@ -36,7 +36,7 @@ async function send(text){
  const r=await fetch('/api/mock/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sessionId,text,...state})});
  const j=await r.json();sessionId=j.sessionId;state={session:j.session,orders:j.orders||[],bookings:j.bookings||[],tickets:j.tickets||[]};bubble(j.reply,'agent');refresh();
 }
-function refresh(){document.getElementById('state').textContent=JSON.stringify({session:state.session,orders:state.orders,bookings:state.bookings,tickets:state.tickets},null,2)}
+function refresh(){const t=(state.tickets||[]).map(x=>`🎫 ${x.id} · ${x.category} · priority ${x.priority} · ${x.resolution||'pending'} · ${x.status}${x.escalated?' · escalated to manager':''} · ${x.sla||''}`).join('\n');document.getElementById('state').textContent=(t?t+'\n\n':'')+JSON.stringify({session:state.session,orders:state.orders,bookings:state.bookings,tickets:state.tickets},null,2)}
 document.getElementById('f').onsubmit=e=>{e.preventDefault();const t=document.getElementById('t');send(t.value);t.value=''};
 document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>send(c.textContent));
 send('');

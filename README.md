@@ -7,9 +7,9 @@
 Millions of Nigerians run their lives in Pidgin, but business phone lines still
 force English menus and long holds. NaijaTalk answers the phone, understands
 Pidgin and English, and does real work: it takes food orders with totals in
-naira, books services, answers price, hours and location questions, and logs
-support problems with a ticket number, all in a natural conversation with
-barge-in interruption.
+naira, books services, answers price, hours and location questions, and handles complaints politely, with apology, de-escalation, a choice of fresh
+replacement, refund, callback or manager, ticket priority and escalation,
+all in a natural conversation with barge-in interruption.
 
 ## How it works
 
@@ -36,7 +36,19 @@ Twilio STT/TTS ◀── text tokens ── WebSocket server ──▶ Dialogue 
   talk on the phone in Port Harcourt, warm and clear rather than stage slang;
   otherwise simple English. Hints bias transcription toward local words like
   jollof, egusi, suya and zobo.
+- **Inbound calls:** a customer dials the Twilio number, `/twiml` answers with
+  ConversationRelay, and `/relay` runs the same dialogue engine with caller
+  number, call SID, transcript, interruption and DTMF. Real number still needs
+  Twilio promo/upgrade plus a long-lived host for the WebSocket.
+- **Complaint handling:** detailed complaints are understood at once, classified
+  (late delivery, wrong order, quality, payment, staff, food safety), given
+  priority (normal, high, urgent) and sentiment, apologised to and de-escalated,
+  then offered 1 replacement, 2 refund, 3 callback, 4 manager by voice or keypad.
+  Refunds need manager confirmation before money moves. Food-safety complaints
+  escalate urgently and advise medical help. Human escalation ends the relay
+  with handoff data (`escalateToHuman`, optional `BUSINESS_PHONE` transfer).
 - **DTMF fallback:** press 1 to order, 2 to book, 3 for support, 0 for menu.
+  Inside a complaint, 1-4 choose the resolution.
 - **Dashboard:** live transcripts, orders, bookings and tickets, plus a mock
   chat that runs the exact same engine judges can test without calling.
 

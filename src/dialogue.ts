@@ -11,12 +11,19 @@ export const SERVICES = ["haircut", "braiding", "table for two", "table for four
 export interface Turn { role: "caller" | "agent" | "system"; text: string; at: string }
 export interface Order { id: string; item: string; quantity: number; totalNgn: number; name?: string; phone?: string; status: "confirmed"; createdAt: string }
 export interface Booking { id: string; service: string; when: string; whenRaw?: string; name?: string; phone?: string; status: "confirmed"; createdAt: string }
-export interface Ticket { id: string; issue: string; name?: string; phone?: string; status: "open"; createdAt: string }
+export type TicketPriority = "normal" | "high" | "urgent";
+export type TicketResolution = "replacement" | "refund" | "callback" | "human" | "advice";
+export interface Ticket {
+  id: string; issue: string; name?: string; phone?: string;
+  category: string; priority: TicketPriority; sentiment: "calm" | "upset" | "angry";
+  resolution?: TicketResolution; orderId?: string; callbackPhone?: string;
+  escalated: boolean; status: "open" | "escalated"; sla: string; createdAt: string;
+}
 export interface Session {
   id: string; callSid?: string; from?: string; lang: Lang; turns: Turn[];
-  stage: "idle" | "order_quantity" | "order_name" | "order_confirm" | "booking_when" | "booking_name" | "booking_confirm" | "support_issue";
+  stage: "idle" | "order_quantity" | "order_name" | "order_confirm" | "booking_when" | "booking_name" | "booking_confirm" | "support_issue" | "support_resolution" | "support_callback" | "support_confirm";
   draft: Record<string, string | number>; interrupted: number; createdAt: string; updatedAt: string;
-  callerName?: string; greeted?: boolean;
+  callerName?: string; greeted?: boolean; lastOrderId?: string; pendingHandoff?: boolean;
 }
 // Port Harcourt Pidgin markers. Kept to everyday expressions people actually
 // use on the phone in PH, not stage slang.
@@ -67,6 +74,28 @@ export function normaliseWhen(text: string, now: Date = new Date()): string {
 function cleanName(text: string): string {
   return text.replace(/^(my name is|na|i be)\s+/i, "").trim().replace(/[.!]+$/, "");
 }
+export function classifyComplaint(text: string): { category: string; priority: TicketPriority; sentiment: Ticket["sentiment"] } {
+  const t = text.toLowerCase();
+  const angry = /\b(vex|angry|furious|useless|stupid|nonsense|rubbish|worst|never again|shout|abuse)\b/.test(t);
+  const upset = angry || /\b(bad|wrong|late|cold|missing|disappointed|unhappy|complain|wahala|problem)\b/.test(t);
+  let category = "general"; let priority: TicketPriority = "normal";
+  if (/\b(sick|vomit|allergy|allergic|foreign object|hair|insect|poison|hospital|stomach)\b/.test(t)) { category = "food safety"; priority = "urgent"; }
+  else if (/\b(never reach|not arrived|missing|no delivery|driver|late|delay|one hour|two hours)\b/.test(t)) { category = "late or missing delivery"; priority = "high"; }
+  else if (/\b(wrong|not what i ordered|different|mistake)\b/.test(t)) { category = "wrong order"; priority = "high"; }
+  else if (/\b(cold|stale|taste|quality|small|spoilt|burnt|raw)\b/.test(t)) { category = "food quality"; priority = "high"; }
+  else if (/\b(refund|money|charged|payment|pay|transfer)\b/.test(t)) { category = "payment or refund"; priority = "high"; }
+  else if (/\b(rude|staff|attitude|shouted|insult)\b/.test(t)) { category = "staff conduct"; priority = "high"; }
+  if (angry && priority === "normal") priority = "high";
+  return { category, priority, sentiment: angry ? "angry" : upset ? "upset" : "calm" };
+}
+export function parseResolution(text: string): TicketResolution | undefined {
+  const t = text.toLowerCase().trim();
+  if (/^(1|one)$/.test(t) || /\b(replace|replacement|another one|fresh one|send again)\b/.test(t)) return "replacement";
+  if (/^(2|two)$/.test(t) || /\b(refund|money back|return my money)\b/.test(t)) return "refund";
+  if (/^(3|three)$/.test(t) || /\b(call me|callback|call back|phone me)\b/.test(t)) return "callback";
+  if (/^(4|four)$/.test(t) || /\b(human|manager|person|agent|supervisor|talk to somebody)\b/.test(t)) return "human";
+  return undefined;
+}
 export class DialogueEngine {
   orders: Order[] = []; bookings: Booking[] = []; tickets: Ticket[] = [];
   constructor(private business = process.env.BUSINESS_NAME || "Mama Nkechi Kitchen and Stores") {}
@@ -96,6 +125,56 @@ export class DialogueEngine {
     s.turns.push({ role: "agent", text, at: new Date().toISOString() }); s.updatedAt = new Date().toISOString();
     return text;
   }
+  private beginComplaint(s: Session, text: string): string {
+    const c = classifyComplaint(text);
+    const orderId = text.match(/\bORD-\d+\b/i)?.[0].toUpperCase() || s.lastOrderId || this.orders[this.orders.length - 1]?.id;
+    s.draft = { ...s.draft, issue: text, category: c.category, priority: c.priority, sentiment: c.sentiment, ...(orderId ? { orderId } : {}) };
+    const who = s.callerName ? `${s.callerName}, ` : "";
+    if (c.priority === "urgent") {
+      s.draft.resolution = "human"; s.draft.escalated = "yes"; s.pendingHandoff = true;
+      const done = this.finishComplaint(s);
+      return this.say(s,
+        `${who}I am very sorry, abeg. Your health matter pass everything. If you dey feel sick well-well, abeg seek medical help sharp-sharp. ${done}`,
+        `${who}I am very sorry. Your health comes first. If you feel seriously unwell, please seek medical help right away. ${done}`);
+    }
+    s.stage = "support_resolution";
+    const calm = c.sentiment === "angry"
+      ? "I hear you, and I understand why you dey vex. Abeg no vex, na our fault and we go make am right."
+      : "I am very sorry, abeg. Na no be the service wey we suppose give you.";
+    const calmEn = c.sentiment === "angry"
+      ? "I hear you, and I understand why you are angry. I am truly sorry, this is on us and we will make it right."
+      : "I am very sorry. This is not the service we should have given you.";
+    return this.say(s,
+      `${who}${calm} I don write am down as ${c.category}${orderId ? ` for order ${orderId}` : ""}, priority na ${c.priority}. Wetin go make you happy pass: talk 1 for fresh replacement, 2 for refund, 3 make we call you back, or 4 make manager talk to you.`,
+      `${who}${calmEn} I have noted this as ${c.category}${orderId ? ` for order ${orderId}` : ""}, priority ${c.priority}. What would make this right: say 1 for a fresh replacement, 2 for a refund, 3 for a callback, or 4 to speak with a manager.`);
+  }
+  private finishComplaint(s: Session): string {
+    const resolution = (String(s.draft.resolution || "callback") as TicketResolution);
+    const priority = (String(s.draft.priority || "normal") as TicketPriority);
+    const escalated = s.draft.escalated === "yes" || resolution === "human" || priority === "urgent";
+    const sla = priority === "urgent" ? "manager callback within 15 minutes" : priority === "high" ? "callback within 1 hour" : "callback within 4 working hours";
+    const ticket: Ticket = {
+      id: `SUP-${1001 + this.tickets.length}`, issue: String(s.draft.issue || ""), name: s.callerName, phone: s.from,
+      category: String(s.draft.category || "general"), priority,
+      sentiment: (String(s.draft.sentiment || "upset") as Ticket["sentiment"]),
+      resolution, orderId: s.draft.orderId ? String(s.draft.orderId) : undefined,
+      callbackPhone: s.draft.callbackPhone ? String(s.draft.callbackPhone) : s.from,
+      escalated, status: escalated ? "escalated" : "open", sla, createdAt: new Date().toISOString(),
+    };
+    this.tickets.push(ticket); s.stage = "idle"; s.draft = {};
+    const who = s.callerName ? `${s.callerName}, ` : "";
+    const actionPidgin = resolution === "refund" ? "We don start your refund request, manager go confirm am before money move"
+      : resolution === "replacement" ? "We don arrange fresh replacement for you"
+      : resolution === "human" ? "I don escalate am to manager, person go talk to you"
+      : "We go call you back";
+    const actionEn = resolution === "refund" ? "Your refund request is started, a manager will confirm it before any money moves"
+      : resolution === "replacement" ? "A fresh replacement is arranged for you"
+      : resolution === "human" ? "I have escalated this to a manager who will speak with you"
+      : "We will call you back";
+    return this.say(s,
+      `${who}thank you for your patience. Ticket na ${ticket.id}, priority ${priority}. ${actionPidgin}. ${sla}. Sorry again for the wahala, abeg. Anything else wey I fit do for you?`,
+      `${who}thank you for your patience. Your ticket is ${ticket.id}, priority ${priority}. ${actionEn}. ${sla}. Sorry again for the trouble. Is there anything else I can do?`);
+  }
   handle(s: Session, raw: string): string {
     const text = raw.trim(); s.lang = detectLang(text, s.lang);
     s.turns.push({ role: "caller", text, at: new Date().toISOString() });
@@ -118,7 +197,7 @@ export class DialogueEngine {
       if (!yes(text)) return this.say(s, "Abeg, talk yes make I confirm am, or no make I cancel am.", "Please say yes to confirm, or no to cancel.");
       const item = MENU.find((m) => m.id === s.draft.itemId)!;
       const order: Order = { id: `ORD-${1001 + this.orders.length}`, item: item.name, quantity: Number(s.draft.quantity), totalNgn: item.priceNgn * Number(s.draft.quantity), name: String(s.draft.name), phone: s.from, status: "confirmed", createdAt: new Date().toISOString() };
-      this.orders.push(order); s.stage = "idle"; s.draft = {};
+      this.orders.push(order); s.lastOrderId = order.id; s.stage = "idle"; s.draft = {};
       return this.say(s, `Na so, order ${order.id} don confirm. Total na ${money(order.totalNgn)}. We go call you once e ready, e no go tey. Thank you well-well.`, `Done. Order ${order.id} is confirmed. Total is ${money(order.totalNgn)}. We will call you when it is ready. Thank you.`);
     }
     if (s.stage === "booking_when") {
@@ -138,13 +217,56 @@ export class DialogueEngine {
       this.bookings.push(booking); s.stage = "idle"; s.draft = {};
       return this.say(s, `Booking ${booking.id} don confirm for ${booking.when}. We dey expect you, take am easy come.`, `Booking ${booking.id} is confirmed for ${booking.when}. We look forward to seeing you.`);
     }
-    if (s.stage === "support_issue") {
-      const ticket: Ticket = { id: `SUP-${1001 + this.tickets.length}`, issue: text, name: s.callerName, phone: s.from, status: "open", createdAt: new Date().toISOString() };
-      this.tickets.push(ticket); s.stage = "idle";
-      const who = s.callerName ? `${s.callerName}, ` : "";
-      return this.say(s, `${who}I don hear you, and I don write am down. Ticket na ${ticket.id}. Our person go call you back just now. Sorry for the wahala, abeg.`, `${who}I have logged it as ticket ${ticket.id}. Our team will call you back shortly. Sorry for the trouble.`);
+    if (s.stage === "support_issue") return this.beginComplaint(s, text);
+    if (s.stage === "support_resolution") {
+      const resolution = parseResolution(text);
+      if (!resolution) return this.say(s,
+        "No wahala, make we settle am step by step. Talk 1 for fresh replacement, 2 for refund, 3 make we call you back, or 4 make manager talk to you.",
+        "Let us settle this step by step. Say 1 for a fresh replacement, 2 for a refund, 3 for a callback, or 4 to speak with a manager.");
+      s.draft.resolution = resolution;
+      if (resolution === "human") {
+        s.draft.escalated = "yes"; s.pendingHandoff = true;
+        return this.finishComplaint(s);
+      }
+      if (resolution === "callback") {
+        s.stage = "support_callback";
+        return this.say(s,
+          `No wahala. Na ${s.from || "this your number"} we go call back, abi another number? Talk yes, or drop the number.`,
+          `Of course. Should we call ${s.from || "this number"} back, or another number? Say yes, or give the number.`);
+      }
+      s.stage = "support_confirm";
+      const orderRef = s.draft.orderId ? ` for order ${s.draft.orderId}` : "";
+      return this.say(s,
+        `I understand. You wan ${resolution === "refund" ? "refund" : "fresh replacement"}${orderRef}. Make I arrange am like that? Talk yes or no.`,
+        `I understand. You would like a ${resolution}${orderRef}. Shall I arrange that? Say yes or no.`);
+    }
+    if (s.stage === "support_callback") {
+      const phone = text.match(/(?:\+?234|0)[0-9\s-]{9,14}/)?.[0].replace(/[\s-]/g, "");
+      s.draft.callbackPhone = phone || s.from || "";
+      return this.finishComplaint(s);
+    }
+    if (s.stage === "support_confirm") {
+      if (no(text) && !yes(text)) {
+        s.stage = "support_resolution";
+        return this.say(s,
+          "No wahala at all, we no go do that one. Wetin go make you happy: 1 replacement, 2 refund, 3 callback, or 4 manager?",
+          "No problem, we will not do that. What would make this right: 1 replacement, 2 refund, 3 callback, or 4 manager?");
+      }
+      if (!yes(text)) return this.say(s, "Abeg talk yes make I arrange am, or no make we choose another way.", "Please say yes to arrange it, or no to choose another option.");
+      return this.finishComplaint(s);
     }
     // Fresh intents
+    if (/\b(problem|wahala|complain|complaint|wrong|bad|support|refund|late|cold|missing|vex|angry|sick|vomit|rude|never reach|not arrived)\b/i.test(text)) {
+      // A detailed complaint is understood at once; a vague one asks for detail.
+      if (text.split(/\s+/).length >= 4) return this.beginComplaint(s, text);
+      s.stage = "support_issue";
+      return this.say(s, "Sorry about that, abeg. Tell me wetin happen, make I write am down and settle am for you.", "I am sorry. Tell me what happened and I will log it and help settle it.");
+    }
+    if (/\b(human|manager|supervisor|talk to somebody)\b/i.test(text)) {
+      s.draft = { issue: text, category: "human request", priority: "high", sentiment: "upset", resolution: "human", escalated: "yes" };
+      s.pendingHandoff = true;
+      return this.finishComplaint(s);
+    }
     const item = findItem(text);
     if (item && /\b(order|buy|wan|want|need|give me|chop|how much|price|cost)\b/i.test(text)) {
       if (/\b(how much|price|cost)\b/i.test(text) && !/\b(order|buy|wan|want|give me)\b/i.test(text)) {
@@ -165,10 +287,6 @@ export class DialogueEngine {
       const service = SERVICES.find((x) => t.includes(x)) || "table for two";
       s.draft = { service }; s.stage = "booking_when";
       return this.say(s, `No wahala at all. Which day and time you wan for ${service}?`, `Of course. What day and time would you like for ${service}?`);
-    }
-    if (/\b(problem|wahala|complain|complaint|wrong|bad|support|help|refund|late|cold|missing)\b/i.test(text)) {
-      s.stage = "support_issue";
-      return this.say(s, "Sorry about that, abeg. Tell me wetin happen, make I write am down for our team.", "I am sorry. Tell me what happened and I will log it for our team.");
     }
     if (/\b(menu|wetin una get|what do you have|food)\b/i.test(text)) {
       const list = MENU.map((m) => `${m.name}, ${money(m.priceNgn)}`).join("; ");
